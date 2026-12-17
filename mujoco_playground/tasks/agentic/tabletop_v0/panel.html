@@ -190,6 +190,56 @@
         padding: 0 17px;
         border-color: #ccd6e2;
       }
+      .resolution {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      #resolution {
+        height: 42px;
+        padding: 0 10px;
+        background: white;
+        border-color: #ccd6e2;
+        color: #17273a;
+        font-variant-numeric: tabular-nums;
+      }
+      figure button {
+        padding: 0;
+        border: 0;
+        width: 100%;
+        cursor: zoom-in;
+      }
+      dialog {
+        border: 0;
+        padding: 0;
+        border-radius: 12px;
+        background: #fff;
+        color: inherit;
+        max-width: 96vw;
+        max-height: 96dvh;
+      }
+      dialog::backdrop {
+        background: #081421cc;
+      }
+      dialog img {
+        width: auto;
+        max-width: 96vw;
+        max-height: calc(96dvh - 56px);
+        object-fit: contain;
+        cursor: zoom-out;
+      }
+      dialog div {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 6px 14px;
+      }
+      dialog button {
+        color: var(--blue);
+      }
       #status {
         display: flex;
         align-items: center;
@@ -361,7 +411,7 @@
       @media (max-width: 660px) {
         aside {
           display: grid;
-          grid-template-columns: 1fr 1fr;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
           align-items: end;
           gap: 4px 12px;
         }
@@ -381,8 +431,13 @@
           flex-direction: column;
           gap: 12px;
         }
+        .actions {
+          flex-wrap: wrap;
+          gap: 8px;
+        }
         .actions button {
           flex: 1;
+          min-width: 96px;
           padding: 0 4px;
         }
         h1 {
@@ -406,9 +461,6 @@
         }
         details[open] {
           width: 100%;
-        }
-        aside {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
       }
     </style>
@@ -442,6 +494,13 @@
           <p id="goal"></p>
         </div>
         <div class="actions">
+          <label class="resolution"
+            >双相机分辨率<select id="resolution" disabled>
+              <option value="1280x960">1280 × 960</option>
+              <option value="960x720">960 × 720</option>
+              <option value="640x480">640 × 480</option>
+            </select></label
+          >
           <button id="reset" disabled>
             <svg viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 1.8 8" /></svg>重置场景
           </button>
@@ -451,11 +510,13 @@
         <div class="cameras">
           <figure>
             <figcaption>俯视相机<small>固定在桌面上方</small></figcaption>
-            <img id="overhead" alt="工作台俯视画面" />
+            <button aria-label="放大俯视画面" disabled>
+              <img id="overhead" alt="工作台俯视画面" />
+            </button>
           </figure>
           <figure>
             <figcaption>腕部相机<small>跟随机械臂移动</small></figcaption>
-            <img id="wrist" alt="夹爪前方画面" />
+            <button aria-label="放大腕部画面" disabled><img id="wrist" alt="夹爪前方画面" /></button>
           </figure>
         </div>
         <div class="readings">
@@ -474,7 +535,8 @@
             </p>
             <p>
               从 <code>images.overhead</code> 和 <code>images.wrist</code> 读取 Base64 编码的 PNG
-              图像。<code>state</code> 为 <code>ready</code> 时可发送动作。
+              图像。两路图像均使用上方选定的分辨率，切换后请重新读取观测。<code>state</code> 为
+              <code>ready</code> 时可发送动作。
             </p>
             <p>
               发送动作　<code>POST <span class="api"></span>/action</code>
@@ -492,6 +554,10 @@
         </div>
       </div>
     </main>
+    <dialog id="zoom" aria-labelledby="cameraName">
+      <div><strong id="cameraName"></strong><button id="closeZoom">关闭</button></div>
+      <img id="large" alt="相机放大画面" />
+    </dialog>
     <script>
       const byId = (id) => document.getElementById(id);
       const cube = (x, y, color) =>
@@ -577,6 +643,23 @@
       };
       const api = "http://" + location.hostname + ":__BRIDGE_PORT__";
       for (const span of document.querySelectorAll(".api")) span.textContent = api;
+      const resolution = byId("resolution"),
+        zoom = byId("zoom"),
+        large = byId("large");
+      let selectedCamera;
+      function showCamera() {
+        large.src = selectedCamera.src;
+        byId("cameraName").textContent = selectedCamera.alt + " · " + resolution.selectedOptions[0].text;
+      }
+      for (const img of document.querySelectorAll("figure img")) {
+        img.parentElement.onclick = () => {
+          selectedCamera = img;
+          showCamera();
+          zoom.showModal();
+        };
+      }
+      byId("closeZoom").onclick = large.onclick = () => zoom.close();
+      zoom.onclose = () => large.removeAttribute("src");
       let frame,
         timer,
         version = 0;
@@ -593,13 +676,20 @@
           if (scene) button.setAttribute("aria-pressed", [scene, robot].includes(button.dataset.key));
         }
         selector.disabled = reset.disabled = disabled;
+        resolution.disabled = state !== "ready";
+        if (data.resolution) resolution.value = data.resolution.join("x");
         statusText.dataset.state = result?.success ? "success" : state;
         statusText.textContent = result?.success ? "任务已完成" : labels[state];
         if (frame_id === frame) return;
         frame = frame_id;
         for (const key of ["overhead", "wrist"]) {
+          byId(key).parentElement.disabled = !images;
           if (images) byId(key).src = "data:image/png;base64," + images[key];
           else byId(key).removeAttribute("src");
+        }
+        if (zoom.open) {
+          if (images) showCamera();
+          else zoom.close();
         }
         byId("frame").textContent = frame || "—";
         byId("position").textContent = ee_pos
@@ -635,6 +725,7 @@
           if (button.getAttribute("aria-pressed") !== "true") update(button.dataset.key);
         };
       selector.onchange = () => update(selector.value);
+      resolution.onchange = () => update(resolution.value);
       reset.onclick = () => update("reset");
       update();
     </script>

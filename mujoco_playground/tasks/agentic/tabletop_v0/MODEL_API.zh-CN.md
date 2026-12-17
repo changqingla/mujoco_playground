@@ -19,11 +19,14 @@ MUJOCO_GL=egl uv run --group cpu python -m mujoco_playground.tasks.agentic.table
 | `state` | `loading` 加载场景，`ready` 等待动作，`busy` 执行动作，`error` 加载失败。加载期间或失败时只返回状态、场景和机械臂名称。 |
 | `robot`、`scene`、`prompt` | 机械臂名称、场景名称、任务指令 |
 | `frame_id` | 这次观测的字符串编号。两幅图像和机械臂状态来自同一个仿真时刻。 |
-| `images.overhead`、`images.wrist` | 桌面俯视图和腕部视图，均为 Base64 编码的 320×240 RGB PNG。俯视图上方为世界坐标 +X，右方为 −Y。 |
+| `resolution` | 两路相机的原生分辨率，按 [宽, 高] 返回，默认 [1280, 960]。网页可切换为 960×720 或 640×480。 |
+| `images.overhead`、`images.wrist` | 桌面俯视图和腕部视图，均为 Base64 编码的 RGB PNG。俯视图上方为世界坐标 +X，右方为 −Y。 |
 | `ee_pos`、`workspace` | 夹爪中心的世界坐标 [x, y, z] 和工作空间 [最小坐标, 最大坐标]，单位为米 |
 | `ee_ori` | 夹爪闭合方向的偏航角、接近方向的下倾角、相对径向的方位偏移，单位为弧度 |
 | `joint_pos`、`gripper_state` | 机械臂的原始关节读数和单元素数组形式的夹爪开度。开度 0 表示闭合，1 表示全开。 |
 | `phase`、`result` | 当前动作阶段、动作结束后的结果。初始和执行期间结果为空。`result.status` 表示动作执行情况，`result.success` 表示整个场景是否达到目标。 |
+
+在网页右上方选择「双相机分辨率」，两路画面会同时更新。切换时场景、机械臂姿态和任务结果保持不变，旧的帧编号失效。点击任一路画面可放大查看。模型接入时，请按模型要求在推理程序中缩放或裁剪图像。
 
 ## 发送动作
 

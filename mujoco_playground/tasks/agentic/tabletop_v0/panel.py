@@ -15,6 +15,7 @@
 """Local scene selection and synchronized RGB observations for model control."""
 
 import base64
+from concurrent import futures
 import io
 import json
 import math
@@ -25,11 +26,17 @@ import time
 from typing import Any
 
 from etils import epath
+import mujoco
 from mujoco_playground.tasks.agentic.tabletop_v0 import agent
 from mujoco_playground.tasks.agentic.tabletop_v0 import embodiment
 from mujoco_playground.tasks.agentic.tabletop_v0 import task
-import numpy as np
 from PIL import Image
+
+RESOLUTIONS = {
+    "1280x960": (1280, 960),
+    "960x720": (960, 720),
+    "640x480": (640, 480),
+}
 
 
 def prepare_viewer(bridge_port: int) -> tempfile.TemporaryDirectory:
@@ -50,7 +57,7 @@ def prepare_viewer(bridge_port: int) -> tempfile.TemporaryDirectory:
 
 def _png(rgb) -> str:
   buf = io.BytesIO()
-  image = Image.fromarray(rgb[0].cpu().numpy().astype(np.uint8))
+  image = Image.fromarray(rgb)
   image.save(buf, format="PNG", compress_level=1)
   return base64.b64encode(buf.getvalue()).decode("ascii")
 
@@ -100,8 +107,42 @@ class PanelBridge(agent.BridgeBackend):
     self.viewer_port = viewer_port
     self.state = "loading"
     self.request = ""
+    self.resolution = "1280x960"
+    self._renderer = None
+    self._encoders = futures.ThreadPoolExecutor(max_workers=2)
+    self._preview = None
     self._last_frame = 0.0
     super().__init__(**kwargs)
+
+  def set_sim(self, sim):
+    self._sim = sim
+    self._configure_renderer(self.resolution)
+
+  def _configure_renderer(self, resolution):
+    width, height = RESOLUTIONS[resolution]
+    model = self._sim.mj_model
+    model.vis.global_.offwidth = width
+    model.vis.global_.offheight = height
+    if self._renderer:
+      self._renderer.close()
+    self._renderer = mujoco.Renderer(model, height=height, width=width)
+    self.resolution = resolution
+
+  def resize(self, resolution, obs):
+    """Render the paused simulation at a new size without stepping physics."""
+    self._configure_renderer(resolution)
+    self.request = ""
+    self._publish(obs, "ready", self._payload["result"])
+
+  def _render(self, camera):
+    self._renderer.update_scene(self._sim.mj_data, camera=camera)
+    return self._renderer.render()
+
+  def close(self):
+    self._encoders.shutdown()
+    if self._renderer:
+      self._renderer.close()
+    super().close()
 
   def _handler(self):
     bridge = self
@@ -164,10 +205,13 @@ class PanelBridge(agent.BridgeBackend):
         return False
       if (
           command != "reset"
+          and command not in RESOLUTIONS
           and command not in task.TASKS
           and command not in embodiment.EMBODIMENTS
       ):
         raise ValueError("Unknown scene or robot")
+      if command in RESOLUTIONS and self.state != "ready":
+        return False
       self.state = "loading"
       self.request = command
       return True
@@ -194,10 +238,18 @@ class PanelBridge(agent.BridgeBackend):
       return plan
 
   def _publish(self, obs, state, result=None):
+    # Render on the simulation thread. Encode the two PNGs concurrently.
+    images = {
+        key: self._encoders.submit(_png, self._render(camera))
+        for key, camera in (
+            ("overhead", "overhead"),
+            ("wrist", self._emb.wrist_cam_fullname),
+        )
+    }
     payload = dict(
         frame_id=str(time.monotonic_ns()),
         prompt=self._prompt,
-        images={key: _png(obs[key + "_rgb"]) for key in ("overhead", "wrist")},
+        resolution=RESOLUTIONS[self.resolution],
         workspace=[self._emb.workspace_min, self._emb.workspace_max],
         phase=self._executor.phase,
         result=result,
@@ -206,16 +258,29 @@ class PanelBridge(agent.BridgeBackend):
             for key in ("ee_pos", "ee_ori", "joint_pos", "gripper_state")
         },
     )
+    self._last_frame = time.monotonic()
+    if state == "busy":
+      self._preview = (payload, images)
+    else:
+      self._commit_frame(payload, images, state)
+
+  def _commit_frame(self, payload, images, state):
+    payload["images"] = {key: image.result() for key, image in images.items()}
     with self._lock:
       self._payload = payload
       self.state = state
-    self._last_frame = time.monotonic()
 
   def on_reset(self, obs):
     self._turn = 0
     self._publish(obs, "ready")
 
   def on_step(self, obs):
+    if self._preview:
+      payload, images = self._preview
+      if not all(image.done() for image in images.values()):
+        return
+      self._commit_frame(payload, images, "busy")
+      self._preview = None
     if (
         self._executor.busy
         and self.state == "busy"
@@ -224,6 +289,7 @@ class PanelBridge(agent.BridgeBackend):
       self._publish(obs, "busy")
 
   def on_plan_done(self, obs, status, success):
+    self._preview = None
     if status == "episode_end":
       with self._lock:
         self.state = "loading"

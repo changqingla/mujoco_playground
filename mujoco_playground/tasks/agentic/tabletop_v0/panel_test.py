@@ -18,14 +18,17 @@ import base64
 import io
 import json
 import tempfile
+from unittest import mock
 import urllib.error
 import urllib.request
 
 from absl.testing import absltest
 from mujoco_playground.tasks.agentic.tabletop_v0 import agent
+from mujoco_playground.tasks.agentic.tabletop_v0 import embodiment
 from mujoco_playground.tasks.agentic.tabletop_v0 import env
 from mujoco_playground.tasks.agentic.tabletop_v0 import panel
 from mujoco_playground.tasks.agentic.tabletop_v0 import task
+import numpy as np
 from PIL import Image
 import torch
 
@@ -44,9 +47,16 @@ class PanelTest(absltest.TestCase):
     )
     self.addCleanup(self.bridge.close)
     self.url = f"http://127.0.0.1:{self.bridge.http_port}"
+    self.camera = mock.patch.object(
+        self.bridge,
+        "_render",
+        side_effect=lambda camera: np.full(
+            (2, 3, 3), 80 if camera == "overhead" else 160, dtype=np.uint8
+        ),
+    )
+    self.camera.start()
+    self.addCleanup(self.camera.stop)
     self.obs = dict(
-        overhead_rgb=torch.full((1, 2, 3, 3), 80.0),
-        wrist_rgb=torch.full((1, 2, 3, 3), 160.0),
         ee_pos=torch.tensor([[0.25, 0.0, 0.1]]),
         ee_ori=torch.zeros((1, 3)),
         joint_pos=torch.zeros((1, 7)),
@@ -129,7 +139,11 @@ class PanelTest(absltest.TestCase):
     self._act(data["frame_id"], {"op": "gripper", "gripper": 0.5}, 202)
 
   def test_simulated_motion_updates_both_cameras(self):
-    simulation = env.create_sim_env(robot="yam", task="stack3", overhead=True)
+    self.camera.stop()
+    simulation = env.create_sim_env(
+        robot="yam", task="stack3", panel_cameras=True
+    )
+    self.bridge.set_sim(simulation.device_layer.sim)
     self.addCleanup(simulation.close)
     policy = agent.AgentPolicy(self.bridge, "yam")
     ts = simulation.reset()
@@ -152,6 +166,34 @@ class PanelTest(absltest.TestCase):
     self.assertGreater(after["ee_pos"][1] - before["ee_pos"][1], 0.01)
     for camera in ("overhead", "wrist"):
       self.assertNotEqual(before["images"][camera], after["images"][camera])
+
+  def test_resize_preserves_scene_and_invalidates_frame(self):
+    self.camera.stop()
+    simulation = env.create_sim_env(
+        robot="so101", task="stack3", panel_cameras=True
+    )
+    self.addCleanup(simulation.close)
+    sim = simulation.device_layer.sim
+    self.bridge.switch_robot(embodiment.get("so101"), "stack")
+    self.bridge.set_sim(sim)
+    obs = simulation.reset().observation
+    self.bridge.on_reset(obs)
+    qpos = sim.mj_data.qpos.copy()
+    data = self._get()
+    self.assertEqual(data["resolution"], [1280, 960])
+    for command, size in panel.RESOLUTIONS.items():
+      old = data["frame_id"]
+      self._post(
+          "/panel", command.encode(), {"Origin": "http://localhost:8080"}, 202
+      )
+      self.bridge.resize(self.bridge.request, obs)
+      data = self._get()
+      self.assertEqual(data["resolution"], list(size))
+      for image in data["images"].values():
+        with Image.open(io.BytesIO(base64.b64decode(image))) as img:
+          self.assertEqual(img.size, size)
+      np.testing.assert_array_equal(qpos, sim.mj_data.qpos)
+      self._act(old, {"op": "home"}, 409)
 
   def test_invalid_action_keeps_frame_available(self):
     frame = self._get()["frame_id"]

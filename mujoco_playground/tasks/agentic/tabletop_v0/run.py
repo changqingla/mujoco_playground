@@ -229,7 +229,7 @@ def main(argv):
   def make_sim(robot: str, scene: str):
     return agentic_env.create_sim_env(
         task=scene,
-        overhead=bool(_PANEL_PORT.value),
+        panel_cameras=bool(_PANEL_PORT.value),
         robot=robot,
         episode_length_secs=_EPISODE_LENGTH_SECS.value,
     )
@@ -262,6 +262,7 @@ def main(argv):
         emb=emb,
         max_turns=max_turns,
     )
+    controls.set_sim(env.device_layer.sim)
     backend = controls
     web_files = panel.prepare_viewer(controls.http_port)
   elif _AGENT.value == "bridge":
@@ -324,6 +325,9 @@ def main(argv):
           scene = ""
           if controls and controls.request and policy.idle:
             command = controls.request
+            if command in panel.RESOLUTIONS:
+              controls.resize(command, ts.observation)
+              continue
             if command == "reset":
               controls.state = "loading"
               controls.request = ""
@@ -360,6 +364,7 @@ def main(argv):
               env, emb = new_env, target
               task = next_task
               if controls:
+                controls.set_sim(env.device_layer.sim)
                 controls.scene = task.name
                 controls.request = ""
               policy = make_policy(env, emb)
