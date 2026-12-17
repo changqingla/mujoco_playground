@@ -725,6 +725,11 @@ class PlanExecutor:
     return self._emb
 
   @property
+  def phase(self) -> str:
+    """Current primitive and motion segment for the task display."""
+    return self._segments[0].label if self._segments else ""
+
+  @property
   def busy(self) -> bool:
     return (
         bool(self._segments)
@@ -2029,6 +2034,12 @@ class AgentPolicy:
     if not self._reported or success:
       self._reported = True
       self._backend.on_plan_done(obs, "episode_end", success)
+
+  def stop(self, obs: Mapping[str, Any]) -> None:
+    """Cancel the remaining simulation movements at the measured pose."""
+    self._executor.sync(obs)
+    self._reported = True
+    self._backend.on_plan_done(obs, "stopped", False)
 
 
 class VideoRecorder:

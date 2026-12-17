@@ -47,6 +47,7 @@ from mujoco.studio.dear_imgui import dear_imgui as imgui
 from mujoco_playground.tasks.agentic.tabletop_v0 import agent
 from mujoco_playground.tasks.agentic.tabletop_v0 import embodiment
 from mujoco_playground.tasks.agentic.tabletop_v0 import env as agentic_env
+from mujoco_playground.tasks.agentic.tabletop_v0 import panel
 from mujoco_playground.tasks.agentic.tabletop_v0 import task as agentic_task
 import numpy as np
 from reaf.simulation.torch import flat_scene as build
@@ -77,6 +78,9 @@ _EPISODE_LENGTH_SECS = flags.DEFINE_float(
     "episode_length_secs", 1800.0, "Maximum active episode duration in seconds."
 )
 _VIEWER = flags.DEFINE_bool("viewer", False, "Show the MuJoCo Studio viewer.")
+_PANEL_PORT = flags.DEFINE_integer(
+    "panel_port", 0, "Serve the local tabletop task panel on this viewer port."
+)
 _HTTP_PORT = flags.DEFINE_integer("http_port", 8081, "Bridge HTTP port.")
 _BRIDGE_DIR = flags.DEFINE_string(
     "bridge_dir", "", "Bridge directory for obs.json and wrist_cam.png."
@@ -101,7 +105,12 @@ class RobotApp(studio_app.App):
   """Collects a robot selection on the UI thread for the simulation loop."""
 
   def __init__(self, robot: str):
-    super().__init__()
+    super().__init__(
+        studio_app.Config(
+            show_options=not _PANEL_PORT.value,
+            show_inspector=not _PANEL_PORT.value,
+        )
+    )
     self.robot = robot
     self.requested: str | None = None
     self.status = embodiment.get(robot).display_name
@@ -130,7 +139,11 @@ class Viewer:
         else None
     )
     self._viewer = launch_web.launch(
-        viewer_protocol.ViewerConfig(open_browser=True),
+        viewer_protocol.ViewerConfig(
+            open_browser=True,
+            private=bool(_PANEL_PORT.value),
+            http_port=_PANEL_PORT.value,
+        ),
         plugins=[self.menu or studio_app.App()],
     )
     self.set_robot(env, emb)
@@ -195,6 +208,12 @@ def _reward(ts) -> float:
 def main(argv):
   del argv
   is_real = _MODE.value == "real"
+  if _PANEL_PORT.value and (
+      is_real or _AGENT.value != "bridge" or not _VIEWER.value or _VIDEO.value
+  ):
+    raise app.UsageError(
+        "The task panel requires a simulation bridge viewer without recording."
+    )
   task: agentic_task.Task | None = (
       None if is_real else agentic_task.TASKS[_TASK.value]
   )
@@ -207,10 +226,9 @@ def main(argv):
   bridge_dir = _BRIDGE_DIR.value or agent.default_bridge_dir()
   emb = embodiment.get(_ROBOT.value)
 
-  def make_sim(robot: str):
-    assert task is not None
+  def make_sim(robot: str, scene: str):
     return agentic_env.create_sim_env(
-        task=task.name,
+        task=scene,
         robot=robot,
         episode_length_secs=_EPISODE_LENGTH_SECS.value,
     )
@@ -220,9 +238,11 @@ def main(argv):
         robot=emb.name, episode_length_secs=_EPISODE_LENGTH_SECS.value
     )
   else:
-    env = make_sim(emb.name)
+    env = make_sim(emb.name, _TASK.value)
 
   max_turns = _MAX_TURNS.value
+  controls = None
+  web_files = None
   backend: agent.OracleBackend | agent.BridgeBackend | agent.CLIBackend
   if _AGENT.value == "oracle":
     if is_real:
@@ -231,6 +251,18 @@ def main(argv):
       )
     assert task is not None
     backend = agent.OracleBackend(env, task, max_turns=max_turns or 3)
+  elif _PANEL_PORT.value:
+    controls = panel.PanelBridge(
+        scene=_TASK.value,
+        viewer_port=_PANEL_PORT.value,
+        task_prompt=prompt,
+        bridge_dir=bridge_dir,
+        http_port=_HTTP_PORT.value,
+        emb=emb,
+        max_turns=max_turns,
+    )
+    backend = controls
+    web_files = panel.prepare_viewer(controls.http_port)
   elif _AGENT.value == "bridge":
     backend = agent.BridgeBackend(
         prompt, bridge_dir, _HTTP_PORT.value, emb, max_turns=max_turns
@@ -271,6 +303,8 @@ def main(argv):
   successes = 0
   try:
     for ep in range(1, _EPISODES.value + 1):
+      if controls:
+        controls.state = "loading"
       ts = env.reset()
       policy.reset(ts.observation)
       success, steps, idle_steps = False, 0, 0
@@ -284,24 +318,58 @@ def main(argv):
       while not ts.last() and (viewer is None or viewer.running):
         if is_bridge:
           assert isinstance(backend, agent.BridgeBackend)
+          if controls and controls.request == "stop":
+            # A pending stop may arrive while the last result is being saved.
+            if controls.oracle:
+              policy.stop(ts.observation)
+            controls.request = ""
+            continue
           if backend.consume_reset_request():
             break
+          scene = ""
+          if controls and controls.request and policy.idle:
+            command = controls.request
+            if command == "reset":
+              controls.state = "loading"
+              controls.request = ""
+              break
+            if command == "run":
+              controls.start(env)
+              controls.request = ""
+            elif command in embodiment.EMBODIMENTS:
+              viewer.menu.requested = command
+              controls.request = ""
+            elif command in agentic_task.TASKS:
+              scene = command
           if policy.idle and not backend.has_pending_plan():
-            if viewer and viewer.menu and viewer.menu.requested:
-              target = embodiment.get(viewer.menu.requested)
+            if viewer and viewer.menu and (viewer.menu.requested or scene):
+              target = embodiment.get(viewer.menu.requested or emb.name)
+              next_task = agentic_task.TASKS[scene] if scene else task
+              assert next_task is not None
+              if controls:
+                controls.state = "loading"
               try:
-                new_env = make_sim(target.name)
+                new_env = make_sim(target.name, next_task.name)
               except Exception:
                 logging.exception("Failed to load %s", target.name)
                 viewer.menu.status = f"Failed to load {target.display_name}"
                 viewer.menu.requested = None
+                if controls:
+                  controls.state = "error"
+                  controls.request = ""
                 continue
               # An HTTP plan may have arrived while compiling the model.
-              if not backend.switch_robot(target, prompt):
+              if not backend.switch_robot(
+                  target, _TASK_PROMPT.value or next_task.prompt
+              ):
                 new_env.close()
                 continue
               env.close()
               env, emb = new_env, target
+              task = next_task
+              if controls:
+                controls.scene = task.name
+                controls.request = ""
               policy = make_policy(env, emb)
               ts = env.reset()
               policy.reset(ts.observation)
@@ -353,6 +421,8 @@ def main(argv):
       backend.close()
     if viewer is not None:
       viewer.close()
+    if web_files:
+      web_files.cleanup()
     env.close()
 
 

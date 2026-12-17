@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>桌面机械臂 · MuJoCo Playground</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        font:
+          15px/1.5 system-ui,
+          "Noto Sans CJK SC",
+          sans-serif;
+        color: #17273a;
+        --blue: #195ad5;
+        --line: #d9e1eb;
+        --muted: #54657b;
+      }
+      body {
+        margin: 0;
+        height: 100vh;
+        height: 100dvh;
+        display: grid;
+        grid-template-columns: clamp(232px, 19vw, 288px) minmax(0, 1fr);
+        background: #fff;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        border: 1px solid transparent;
+        background: none;
+        border-radius: 8px;
+      }
+      button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 42px;
+        font-weight: 550;
+      }
+      button:hover:not(:disabled) {
+        background: #ebf0f7;
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #74a6f8;
+        outline-offset: 1px;
+      }
+      button:disabled,
+      select:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      svg {
+        width: 20px;
+        height: 20px;
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      aside,
+      main {
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      aside {
+        background: #f7f9fc;
+        border-right: 1px solid var(--line);
+        padding: 0 14px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 22px 4px;
+        font-size: 17px;
+        letter-spacing: -0.45px;
+        font-weight: 700;
+      }
+      .brand svg {
+        width: 30px;
+        height: 30px;
+        color: var(--blue);
+      }
+      h2,
+      .label {
+        font-size: 14px;
+        color: var(--muted);
+        margin: 0 6px 9px;
+        font-weight: 600;
+      }
+      #arms {
+        display: flex;
+        background: #e7edf4;
+        border-radius: 9px;
+        padding: 4px;
+        margin-bottom: 22px;
+      }
+      #arms button {
+        flex: 1;
+        min-height: 34px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      #arms [aria-pressed="true"] {
+        color: var(--blue);
+        background: white;
+        box-shadow: 0 1px 4px #23416324;
+      }
+      #scenes {
+        overflow: auto;
+        padding: 3px 3px 14px;
+        margin: 0 -3px;
+      }
+      #scenes button {
+        justify-content: flex-start;
+        width: 100%;
+        gap: 13px;
+        padding: 0 12px;
+        height: clamp(44px, 6.3vh, 64px);
+        margin-bottom: 3px;
+      }
+      #scenes button[aria-pressed="true"] {
+        background: #e4eeff;
+        color: #124fbf;
+        border-color: #c3d8fc;
+      }
+      #scenes button[aria-pressed="true"]::after {
+        content: "";
+        width: 6px;
+        height: 12px;
+        border: solid currentColor;
+        border-width: 0 2px 2px 0;
+        transform: rotate(45deg);
+        margin: -3px 4px 0 auto;
+      }
+      #scenes svg {
+        width: 34px;
+        height: 34px;
+        stroke: none;
+      }
+      aside footer {
+        margin-top: auto;
+        border-top: 1px solid var(--line);
+        padding: 14px 6px 18px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      header {
+        display: flex;
+        gap: 18px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 20px clamp(18px, 2vw, 36px);
+        border-bottom: 1px solid var(--line);
+      }
+      h1 {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 680;
+      }
+      #goal {
+        color: var(--muted);
+        margin: 5px 0 0;
+      }
+      .title,
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .title {
+        flex-wrap: wrap;
+        gap: 6px 14px;
+      }
+      .actions {
+        flex: none;
+      }
+      .actions button {
+        padding: 0 17px;
+        border-color: #ccd6e2;
+      }
+      #run {
+        background: var(--blue);
+        color: white;
+        border: none;
+        min-width: 130px;
+      }
+      #run:hover:not(:disabled) {
+        background: #1049bb;
+      }
+      #run.stop {
+        background: #b43136;
+      }
+      #status {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 14px;
+        color: #53677f;
+      }
+      #status::before {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      #status[data-state="running"] {
+        color: var(--blue);
+      }
+      #status[data-state="success"],
+      #status[data-state="ready"] {
+        color: #09745b;
+      }
+      #status[data-state="failed"],
+      #status[data-state="error"] {
+        color: #b43136;
+      }
+      iframe {
+        flex: 1;
+        min-height: 0;
+        border: 0;
+        width: 100%;
+        background: #213247;
+      }
+      .mobile {
+        display: none;
+      }
+      @media (max-height: 710px) {
+        .brand {
+          padding: 12px 4px;
+        }
+        #arms {
+          margin-bottom: 12px;
+        }
+        aside footer {
+          display: none;
+        }
+      }
+      @media (max-width: 950px) {
+        body {
+          display: flex;
+          flex-direction: column;
+        }
+        aside {
+          border: 0;
+          padding: 12px 16px;
+          flex-direction: row;
+          align-items: center;
+          gap: 16px;
+        }
+        aside h2,
+        aside footer,
+        #scenes,
+        .brand {
+          display: none;
+        }
+        .label {
+          margin: 0;
+        }
+        #arms {
+          margin: 0;
+          min-width: 175px;
+        }
+        .mobile {
+          display: flex;
+          gap: 10px;
+          align-items: center;
+          flex: 1;
+        }
+        select {
+          flex: 1;
+          min-width: 0;
+          height: 42px;
+          background: white;
+          padding: 0 10px;
+          border-color: #ccd6e2;
+        }
+        main {
+          flex: 1;
+        }
+        header {
+          padding: 12px 16px;
+        }
+      }
+      @media (max-width: 660px) {
+        aside {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          align-items: end;
+          gap: 4px 12px;
+        }
+        #arms {
+          grid-column: 1;
+          min-width: 0;
+        }
+        .mobile {
+          grid-row: 1/3;
+          grid-column: 2;
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 4px;
+        }
+        header {
+          align-items: stretch;
+          flex-direction: column;
+          gap: 12px;
+        }
+        .actions button {
+          flex: 1;
+          padding: 0 4px;
+        }
+        h1 {
+          font-size: 18px;
+        }
+        #goal {
+          font-size: 14px;
+        }
+        iframe {
+          min-height: 300px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <svg viewBox="0 0 28 28">
+          <path d="M3 25h12M6 25l3-7-4-8 11-6 6 7-4 4-3-2m7-2 3 3-2 4M6 10l6 8-1 7" />
+          <circle cx="6" cy="10" r="3" fill="white" />
+          <circle cx="16" cy="5" r="3" fill="white" /></svg
+        >MuJoCo Playground
+      </div>
+      <div class="label">机械臂</div>
+      <div id="arms"><button data-key="yam">YAM</button><button data-key="so101">SO-101</button></div>
+      <h2>切换场景</h2>
+      <nav id="scenes" aria-label="切换场景"></nav>
+      <label class="mobile"
+        ><span class="label">切换场景</span
+        ><select id="selector"></select
+      ></label>
+      <footer>切换机械臂或场景会重置物体位置。</footer>
+    </aside>
+    <main>
+      <header>
+        <div>
+          <div class="title">
+            <h1 id="name">桌面仿真</h1>
+            <span role="status" id="status">连接中</span>
+          </div>
+          <p id="goal"></p>
+        </div>
+        <div class="actions">
+          <button id="reset" disabled>
+            <svg viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 1.8 8" /></svg>重置场景
+          </button>
+          <button id="run" disabled>
+            <svg viewBox="0 0 24 24" fill="currentColor"><path id="symbol" d="M6 4l13 8-13 8z" /></svg
+            ><span>执行任务</span>
+          </button>
+        </div>
+      </header>
+      <iframe id="studio" title="MuJoCo 三维仿真"></iframe>
+    </main>
+    <script>
+      const byId = (id) => document.getElementById(id);
+      const cube = (x, y, color) =>
+        '<g transform="translate(' +
+        x +
+        " " +
+        y +
+        ')"><path d="M0 3 6 0 12 3V11L6 14 0 11Z" fill="' +
+        color +
+        '"/><path d="M6 6L12 3V11L6 14Z" fill="#0002"/><path d="M0 3 6 0 12 3 6 6Z" fill="#fff5"/></g>';
+      const red = "#e65453",
+        green = "#20aa7a",
+        blue = "#3777de";
+      const bowl =
+        '<path fill="#6085ad" d="M3 20Q6 33 13 33H23Q30 33 33 20"/><ellipse cx="18" cy="20" rx="15" ry="4.5" fill="#cedeee"/><ellipse cx="18" cy="20" rx="12" ry="2.5" fill="#7b9abb"/>';
+      const pen =
+        '<rect x="15" y="3" width="6" height="23" rx="2" fill="#425671"/><path fill="#ff9c37" d="M15 7H21V11H15Z"/>';
+      const scenes = {
+        stack3: [
+          "方块堆叠",
+          "把绿色方块叠在红色方块上，再把蓝色方块放到最上面。",
+          cube(12, 21, red) + cube(12, 11, green) + cube(12, 1, blue),
+        ],
+        cube_in_bowl: ["方块入碗", "抓起绿色方块，放进碗里。", bowl + cube(12, 2, green)],
+        bar_in_bowl: [
+          "长条入碗",
+          "将黄色长条放进碗里。",
+          bowl +
+            '<rect x="6" y="5" width="24" height="8" rx="2" fill="#edaa29" transform="rotate(-14 18 9)"/>',
+        ],
+        cubes_in_bowl: [
+          "多方块入碗",
+          "把红、绿、蓝三个方块都放进碗里。",
+          bowl + cube(1, 6, red) + cube(12, 0, green) + cube(23, 6, blue),
+        ],
+        banana_in_bowl: [
+          "香蕉入碗",
+          "抓起香蕉，放进碗里。",
+          bowl + '<path d="M5 4Q17 16 30 2Q29 16 17 16Q8 16 5 4" fill="#ffc52d" stroke="#d68d18"/>',
+        ],
+        marker_on_plate: [
+          "记号笔放盘",
+          "将记号笔横放在盘子上。",
+          '<ellipse cx="18" cy="24" rx="16" ry="8" fill="#bfd3e9"/><ellipse cx="18" cy="23" rx="12" ry="5" fill="#e9f2fc"/><g transform="rotate(53 16 16)">' +
+            pen +
+            "</g>",
+        ],
+        peg_in_socket: [
+          "插销装配",
+          "将红色插销插入蓝色底座的孔中。",
+          '<path d="M4 18H32V31H4Z" fill="#5185d5"/><ellipse cx="18" cy="19" rx="7" ry="3" fill="#214684"/><rect x="14" y="2" width="8" height="16" fill="#e45655" rx="2"/>',
+        ],
+        cap_fixed_marker: [
+          "盖笔帽",
+          "把笔帽套在竖立的记号笔上。",
+          '<g transform="translate(0 9)">' +
+            pen +
+            '</g><rect x="13" y="1" width="10" height="9" rx="2" fill="#e65350"/>',
+        ],
+        usb_in_port: [
+          "插入 U 盘",
+          "把 U 盘对准水平接口并插入。",
+          '<rect x="24" y="6" width="11" height="24" rx="2" fill="#548add"/><path fill="#243d67" d="M24 13H32V23H24Z"/><path fill="#91a4b9" d="M12 14H22V22H12Z"/><rect x="1" y="11" width="14" height="14" rx="2" fill="#374860"/>',
+        ],
+      };
+      const selector = byId("selector"),
+        run = byId("run"),
+        reset = byId("reset"),
+        statusText = byId("status"),
+        studio = byId("studio");
+      for (const [key, [name, , icon]] of Object.entries(scenes)) {
+        const button = document.createElement("button");
+        button.dataset.key = key;
+        button.innerHTML = '<svg viewBox="0 0 36 36" aria-hidden="true">' + icon + "</svg>" + name;
+        byId("scenes").append(button);
+        selector.add(new Option(name, key));
+      }
+      const choices = [...document.querySelectorAll("[data-key]")];
+      const labels = {
+        ready: "就绪",
+        loading: "正在加载",
+        stopped: "已停止",
+        failed: "未完成，可重置后重试",
+        success: "任务成功，可重置后再试",
+        error: "场景加载失败，请重试",
+        external: "外部控制中",
+      };
+      const actions = {
+        grasp: "抓取",
+        place: "放置",
+        home: "回到初始位置",
+        goto: "移动",
+        gripper: "调整夹爪",
+        abort: "松开夹爪",
+      };
+      let current,
+        sending = false,
+        connected = false,
+        loading = true,
+        version = 0;
+      const url = "http://" + location.hostname + ":__BRIDGE_PORT__/panel";
+      function render() {
+        const { scene, robot, state, phase, attempt, pending } = current || {};
+        const running = state === "running";
+        const busy =
+          !connected || sending || pending || state === "loading" || state === "external" || loading;
+        if (scene) {
+          byId("name").textContent = scenes[scene][0];
+          byId("goal").textContent = scenes[scene][1];
+          if (selector.value !== scene) selector.value = scene;
+        }
+        for (const button of choices) {
+          button.disabled = busy || running;
+          button.setAttribute(
+            "aria-pressed",
+            button.dataset.key === scene || button.dataset.key === robot,
+          );
+        }
+        selector.disabled = reset.disabled = busy || running;
+        run.disabled = !connected || sending || pending || (!running && (busy || state === "success"));
+        run.classList.toggle("stop", running);
+        byId("symbol").setAttribute("d", running ? "M5 5H19V19H5Z" : "M6 4l13 8-13 8z");
+        run.querySelector("span").textContent = running ? "停止任务" : "执行任务";
+        const detail = running
+          ? "第 " + Math.max(1, attempt) + " 次尝试 · " + (actions[phase.split(":")[0]] || "检查结果")
+          : labels[state];
+        const text = !connected
+          ? "正在重新连接"
+          : loading
+            ? "正在加载模型"
+            : pending
+              ? "处理中"
+              : detail;
+        if (statusText.textContent !== text) statusText.textContent = text;
+        statusText.dataset.state = connected && !loading ? state : "loading";
+      }
+      async function update(command) {
+        if (sending) return;
+        const ticket = ++version;
+        if (command) {
+          sending = true;
+          render();
+        }
+        try {
+          const response = await fetch(url, {
+            method: command ? "POST" : "GET",
+            body: command,
+            signal: AbortSignal.timeout(4500),
+          });
+          if (!response.ok && response.status !== 409) throw new Error(response.status);
+          const data = await response.json();
+          if (ticket !== version) return;
+
+          current = data;
+          connected = true;
+        } catch {
+          if (ticket === version) connected = false;
+        } finally {
+          if (command) sending = false;
+          render();
+        }
+      }
+      for (const button of choices)
+        button.onclick = () => {
+          if (button.getAttribute("aria-pressed") !== "true") update(button.dataset.key);
+        };
+      selector.onchange = () => update(selector.value);
+      run.onclick = () => update(current.state === "running" ? "stop" : "run");
+      reset.onclick = () => update("reset");
+      window.addEventListener("message", (e) => {
+        if (
+          e.source === studio.contentWindow &&
+          e.origin === location.origin &&
+          e.data.type === "studio-loading"
+        ) {
+          loading = e.data.loading;
+          render();
+        }
+      });
+      studio.src = "studio.html";
+      (async function poll() {
+        await update();
+        setTimeout(poll, 400);
+      })();
+    </script>
+  </body>
+</html>
