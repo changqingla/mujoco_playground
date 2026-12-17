@@ -1446,6 +1446,11 @@ class BridgeBackend:
         body = self.rfile.read(
             int(self.headers.get("Content-Length", "0"))
         ).decode()
+        with backend._lock:
+          if backend._payload.get("status") == "switching":
+            self._send(409, {"error": "Robot is switching"})
+            return
+          arm = backend._emb
         if self.path.startswith("/reset"):
           backend._plan_done.clear()
           with backend._lock:
@@ -1491,7 +1496,7 @@ class BridgeBackend:
             if qpos is None:
               self._send(400, {"error": "no image captured yet"})
               return
-            x, y = kinematics(backend._emb).deproject(
+            x, y = kinematics(arm).deproject(
                 float(req["u"]), float(req["v"]), qpos, z_p
             )
             self._send(
@@ -1555,8 +1560,11 @@ class BridgeBackend:
             backend._plan_done.set()
             self._send(200, payload)
             return
-          backend._plan_done.clear()
           with backend._lock:
+            if arm is not backend._emb:
+              self._send(409, {"error": "Robot changed, refresh observation"})
+              return
+            backend._plan_done.clear()
             if has_done:
               backend._done = True
             backend._pending = plan
@@ -1587,6 +1595,17 @@ class BridgeBackend:
   def has_pending_plan(self) -> bool:
     with self._lock:
       return self._pending is not None
+
+  def switch_robot(self, arm: Embodiment, prompt: str) -> bool:
+    """Reserve an idle bridge until the new arm publishes its first image."""
+    with self._lock:
+      if self._pending is not None or self._reset_requested:
+        return False
+      self._emb = arm
+      self._prompt = prompt
+      self._image_qpos = None
+      self._payload = {"robot": arm.display_name, "status": "switching"}
+      return True
 
   def on_reset(self, obs: Mapping[str, Any]) -> None:
     with self._lock:

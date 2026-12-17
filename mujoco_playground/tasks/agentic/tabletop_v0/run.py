@@ -37,11 +37,13 @@ os.environ.setdefault("WARP_CACHE_PATH", "/tmp/wp_kernel_cache")
 # pylint: disable=g-import-not-at-top
 from absl import app
 from absl import flags
+from absl import logging
 from etils import epath
 import mujoco
 from mujoco.studio import app as studio_app
 from mujoco.studio import launch_web
 from mujoco.studio import viewer_protocol
+from mujoco.studio.dear_imgui import dear_imgui as imgui
 from mujoco_playground.tasks.agentic.tabletop_v0 import agent
 from mujoco_playground.tasks.agentic.tabletop_v0 import embodiment
 from mujoco_playground.tasks.agentic.tabletop_v0 import env as agentic_env
@@ -95,14 +97,49 @@ _SPEED_SCALE = flags.DEFINE_float(
 _PROMPT_FILE = epath.Path(__file__).parent / "AGENT_PROMPT.md"
 
 
+class RobotApp(studio_app.App):
+  """Collects a robot selection on the UI thread for the simulation loop."""
+
+  def __init__(self, robot: str):
+    super().__init__()
+    self.robot = robot
+    self.requested: str | None = None
+    self.status = embodiment.get(robot).display_name
+
+  def build_gui(self) -> None:
+    super().build_gui()
+    if imgui.BeginMainMenuBar():
+      if imgui.BeginMenu("Robot"):
+        for arm in (embodiment.YAM, embodiment.SO101):
+          selected = arm.name == self.robot
+          if imgui.MenuItem(arm.display_name, "", selected) and not selected:
+            self.status = f"Switching to {arm.display_name}..."
+            self.requested = arm.name
+        imgui.EndMenu()
+      imgui.EndMainMenuBar()
+
+
 class Viewer:
   """Studio viewer mirroring the sim state or the measured real arm."""
 
   def __init__(self, env, is_real: bool, emb: embodiment.Embodiment):
     self._is_real = is_real
+    self.menu = (
+        RobotApp(emb.name)
+        if not is_real and _AGENT.value == "bridge" and not _VIDEO.value
+        else None
+    )
+    self._viewer = launch_web.launch(
+        viewer_protocol.ViewerConfig(open_browser=True),
+        plugins=[self.menu or studio_app.App()],
+    )
+    self.set_robot(env, emb)
+
+  def set_robot(self, env, emb: embodiment.Embodiment) -> None:
+    """Publishes the new scene and its overview camera on the same viewer."""
     self._env = env
     self._emb = emb
-    if is_real:
+    if self._is_real:
       cfg = agentic_task.env_config(robot=emb.name)
       deploy_cfg = build.make_deployment_config(
           cfg, observation_groups=tuple(cfg.observation_adapter)
@@ -121,11 +158,14 @@ class Viewer:
     self._model.stat.extent = (distance * 1.6) / 1.5
     self._model.vis.global_.azimuth = azimuth
     self._model.vis.global_.elevation = elevation
-    self._viewer = launch_web.launch(
-        viewer_protocol.ViewerConfig(open_browser=True),
-        plugins=[studio_app.App()],
+    # Studio preserves the previous camera on reloads of the same scene.
+    self._viewer.set_model(
+        self._model, path=emb.name if self.menu else "", data=self._data
     )
-    self._viewer.set_model(self._model, data=self._data)
+    if self.menu:
+      self.menu.robot = emb.name
+      self.menu.status = emb.display_name
+      self.menu.requested = None
 
   @property
   def running(self) -> bool:
@@ -167,17 +207,20 @@ def main(argv):
   bridge_dir = _BRIDGE_DIR.value or agent.default_bridge_dir()
   emb = embodiment.get(_ROBOT.value)
 
+  def make_sim(robot: str):
+    assert task is not None
+    return agentic_env.create_sim_env(
+        task=task.name,
+        robot=robot,
+        episode_length_secs=_EPISODE_LENGTH_SECS.value,
+    )
+
   if is_real:
     env = agentic_env.create_real_env(
         robot=emb.name, episode_length_secs=_EPISODE_LENGTH_SECS.value
     )
   else:
-    assert task is not None
-    env = agentic_env.create_sim_env(
-        task=task.name,
-        robot=emb.name,
-        episode_length_secs=_EPISODE_LENGTH_SECS.value,
-    )
+    env = make_sim(emb.name)
 
   max_turns = _MAX_TURNS.value
   backend: agent.OracleBackend | agent.BridgeBackend | agent.CLIBackend
@@ -208,12 +251,16 @@ def main(argv):
       if _SPEED_SCALE.value > 0
       else (0.35 if is_real else 1.0)
   )
-  policy = agent.AgentPolicy(
-      backend,
-      emb,
-      dt=env.device_layer.control_timestep,
-      speed_scale=speed_scale,
-  )
+
+  def make_policy(environment, arm: embodiment.Embodiment) -> agent.AgentPolicy:
+    return agent.AgentPolicy(
+        backend,
+        arm,
+        dt=environment.device_layer.control_timestep,
+        speed_scale=speed_scale,
+    )
+
+  policy = make_policy(env, emb)
   viewer = Viewer(env, is_real, emb) if _VIEWER.value else None
   recorder = (
       agent.VideoRecorder(env, _VIDEO.value, emb, task_name=task.name)
@@ -236,10 +283,32 @@ def main(argv):
       )
       while not ts.last() and (viewer is None or viewer.running):
         if is_bridge:
-          if backend.consume_reset_request():  # pyrefly: ignore[missing-attribute]
+          assert isinstance(backend, agent.BridgeBackend)
+          if backend.consume_reset_request():
             break
-          if policy.idle and not backend.has_pending_plan():  # pyrefly: ignore[missing-attribute]
-            if backend.exhausted or (not is_bridge and success):
+          if policy.idle and not backend.has_pending_plan():
+            if viewer and viewer.menu and viewer.menu.requested:
+              target = embodiment.get(viewer.menu.requested)
+              try:
+                new_env = make_sim(target.name)
+              except Exception:
+                logging.exception("Failed to load %s", target.name)
+                viewer.menu.status = f"Failed to load {target.display_name}"
+                viewer.menu.requested = None
+                continue
+              # An HTTP plan may have arrived while compiling the model.
+              if not backend.switch_robot(target, prompt):
+                new_env.close()
+                continue
+              env.close()
+              env, emb = new_env, target
+              policy = make_policy(env, emb)
+              ts = env.reset()
+              policy.reset(ts.observation)
+              success, steps, idle_steps = False, 0, 0
+              viewer.set_robot(env, emb)
+              continue
+            if backend.exhausted:
               break
             if not is_real:
               if viewer is not None:

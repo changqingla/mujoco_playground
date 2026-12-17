@@ -19,6 +19,8 @@ import os
 import signal
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 
 if sys.platform.startswith("linux") and "MUJOCO_GL" not in os.environ:
   os.environ["MUJOCO_GL"] = "osmesa"
@@ -324,6 +326,32 @@ robot.home()
       self.assertIn("calibration_image", payload)
     finally:
       backend.close()
+
+  def test_switch_waits_for_pending_plan_and_refreshes_camera(self):
+    backend = agent.BridgeBackend(
+        "stack", self.enterContext(tempfile.TemporaryDirectory()), 0, "so101"
+    )
+    self.addCleanup(backend.close)
+    url = f"http://127.0.0.1:{backend.http_port}"
+    backend._pending = [{"op": "home"}]  # pylint: disable=protected-access
+    self.assertFalse(backend.switch_robot(embodiment.YAM, "stack"))
+    obs = self._obs([0.2, 0.0, 0.15])
+    obs["wrist_rgb"] = np.zeros((240, 320, 3), dtype=np.uint8)
+    backend.plan(obs)
+    for arm in (embodiment.YAM, embodiment.SO101):
+      self.assertTrue(backend.switch_robot(arm, "stack"))
+      with self.assertRaises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(url + "/plan", data=b"[]", timeout=2)
+      self.assertEqual(error.exception.code, 409)
+      agent.AgentPolicy(backend, arm)
+      obs["joint_pos"] = np.asarray(arm.home_qpos)
+      backend.on_reset(obs)
+      with urllib.request.urlopen(url + "/obs", timeout=2) as response:
+        payload = json.load(response)
+      self.assertEqual(payload["robot"], arm.display_name)
+      self.assertEqual(payload["turn"], 0)
+      self.assertLen(payload["joint_pos"], len(arm.joints))
+      self.assertTrue(os.path.isfile(payload["wrist_cam_path"]))
 
   def test_shutdown_ignores_sigint_and_keeps_torque_on_failure(self):
     emb = embodiment.get("so101")
