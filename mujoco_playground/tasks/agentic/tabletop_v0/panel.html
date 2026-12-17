@@ -190,18 +190,6 @@
         padding: 0 17px;
         border-color: #ccd6e2;
       }
-      #run {
-        background: var(--blue);
-        color: white;
-        border: none;
-        min-width: 130px;
-      }
-      #run:hover:not(:disabled) {
-        background: #1049bb;
-      }
-      #run.stop {
-        background: #b43136;
-      }
       #status {
         display: flex;
         align-items: center;
@@ -216,23 +204,98 @@
         border-radius: 50%;
         background: currentColor;
       }
-      #status[data-state="running"] {
+      #status[data-state="busy"] {
         color: var(--blue);
       }
       #status[data-state="success"],
       #status[data-state="ready"] {
         color: #09745b;
       }
-      #status[data-state="failed"],
       #status[data-state="error"] {
         color: #b43136;
       }
-      iframe {
-        flex: 1;
-        min-height: 0;
-        border: 0;
+      main {
+        overflow-y: auto;
+      }
+      .content {
+        padding: 20px clamp(18px, 2vw, 36px);
+      }
+      .cameras {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-weight: 600;
+        font-size: 17px;
+        margin-bottom: 10px;
+      }
+      small {
+        font-size: 14px;
+        font-weight: 400;
+        color: var(--muted);
+      }
+      img {
+        display: block;
         width: 100%;
-        background: #213247;
+        aspect-ratio: 4/3;
+        background: #e8edf3;
+        border-radius: 10px;
+      }
+      img:not([src]) {
+        color: transparent;
+      }
+      .readings {
+        display: flex;
+        gap: 12px 32px;
+        flex-wrap: wrap;
+        margin: 20px 0;
+        font-variant-numeric: tabular-nums;
+      }
+      .readings span {
+        display: inline-flex;
+        gap: 10px;
+        align-items: baseline;
+      }
+      .readings b {
+        font-weight: 550;
+      }
+      .info {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        align-items: baseline;
+        border-top: 1px solid var(--line);
+        padding-top: 18px;
+      }
+      details {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      code {
+        font-size: 14px;
+        background: #f0f4fa;
+        padding: 2px 5px;
+        border-radius: 4px;
+      }
+      a {
+        color: var(--blue);
+        flex: none;
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
       }
       .mobile {
         display: none;
@@ -250,6 +313,7 @@
       }
       @media (max-width: 950px) {
         body {
+          height: auto;
           display: flex;
           flex-direction: column;
         }
@@ -327,8 +391,24 @@
         #goal {
           font-size: 14px;
         }
-        iframe {
-          min-height: 300px;
+        .cameras {
+          grid-template-columns: 1fr;
+        }
+        .content {
+          padding: 14px 16px;
+        }
+        .readings {
+          flex-direction: column;
+          gap: 6px;
+        }
+        .info {
+          flex-wrap: wrap;
+        }
+        details[open] {
+          width: 100%;
+        }
+        aside {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
       }
     </style>
@@ -365,13 +445,52 @@
           <button id="reset" disabled>
             <svg viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 1.8 8" /></svg>重置场景
           </button>
-          <button id="run" disabled>
-            <svg viewBox="0 0 24 24" fill="currentColor"><path id="symbol" d="M6 4l13 8-13 8z" /></svg
-            ><span>执行任务</span>
-          </button>
         </div>
       </header>
-      <iframe id="studio" title="MuJoCo 三维仿真"></iframe>
+      <div class="content">
+        <div class="cameras">
+          <figure>
+            <figcaption>俯视相机<small>固定在桌面上方</small></figcaption>
+            <img id="overhead" alt="工作台俯视画面" />
+          </figure>
+          <figure>
+            <figcaption>腕部相机<small>跟随机械臂移动</small></figcaption>
+            <img id="wrist" alt="夹爪前方画面" />
+          </figure>
+        </div>
+        <div class="readings">
+          <span><small>末端位置（米）</small><b id="position">—</b></span>
+          <span><small>夹爪开度</small><b id="grip">—</b></span>
+          <span><small>观测帧</small><b id="frame">—</b></span>
+        </div>
+        <div class="info">
+          <details>
+            <summary>模型接入说明</summary>
+            <p>
+              模型从本机读取两路同步画面和机械臂状态，推理后发送一个动作。机械臂执行完该动作后，等待下一条指令。
+            </p>
+            <p>
+              读取观测　<code>GET <span class="api"></span>/obs</code>
+            </p>
+            <p>
+              从 <code>images.overhead</code> 和 <code>images.wrist</code> 读取 Base64 编码的 PNG
+              图像。<code>state</code> 为 <code>ready</code> 时可发送动作。
+            </p>
+            <p>
+              发送动作　<code>POST <span class="api"></span>/action</code>
+            </p>
+            <p>
+              请求类型为 <code>application/json</code>。例如，将夹爪开到一半的请求体为
+              <code>{"frame_id":"当前观测帧编号","action":{"op":"gripper","gripper":0.5}}</code>。
+            </p>
+            <p>
+              每帧只接受一次指令。收到 409
+              时重新读取观测并推理。切换机械臂、场景或重置后，之前的帧编号失效。
+            </p>
+          </details>
+          <a href="studio.html" target="_blank" rel="noopener">三维视图 ↗</a>
+        </div>
+      </div>
     </main>
     <script>
       const byId = (id) => document.getElementById(id);
@@ -439,10 +558,8 @@
         ],
       };
       const selector = byId("selector"),
-        run = byId("run"),
         reset = byId("reset"),
-        statusText = byId("status"),
-        studio = byId("studio");
+        statusText = byId("status");
       for (const [key, [name, , icon]] of Object.entries(scenes)) {
         const button = document.createElement("button");
         button.dataset.key = key;
@@ -452,111 +569,74 @@
       }
       const choices = [...document.querySelectorAll("[data-key]")];
       const labels = {
-        ready: "就绪",
-        loading: "正在加载",
-        stopped: "已停止",
-        failed: "未完成，可重置后重试",
-        success: "任务成功，可重置后再试",
-        error: "场景加载失败，请重试",
-        external: "外部控制中",
+        ready: "等待模型指令",
+        busy: "正在执行模型指令",
+        loading: "正在加载场景",
+        error: "场景加载失败",
+        offline: "连接中断，正在重试",
       };
-      const actions = {
-        grasp: "抓取",
-        place: "放置",
-        home: "回到初始位置",
-        goto: "移动",
-        gripper: "调整夹爪",
-        abort: "松开夹爪",
-      };
-      let current,
-        sending = false,
-        connected = false,
-        loading = true,
+      const api = "http://" + location.hostname + ":__BRIDGE_PORT__";
+      for (const span of document.querySelectorAll(".api")) span.textContent = api;
+      let frame,
+        timer,
         version = 0;
-      const url = "http://" + location.hostname + ":__BRIDGE_PORT__/panel";
-      function render() {
-        const { scene, robot, state, phase, attempt, pending } = current || {};
-        const running = state === "running";
-        const busy =
-          !connected || sending || pending || state === "loading" || state === "external" || loading;
+      function display(data) {
+        const { scene, robot, state, frame_id, images, ee_pos, gripper_state, result } = data;
+        const disabled = state !== "ready" && state !== "error";
         if (scene) {
           byId("name").textContent = scenes[scene][0];
           byId("goal").textContent = scenes[scene][1];
-          if (selector.value !== scene) selector.value = scene;
+          selector.value = scene;
         }
         for (const button of choices) {
-          button.disabled = busy || running;
-          button.setAttribute(
-            "aria-pressed",
-            button.dataset.key === scene || button.dataset.key === robot,
-          );
+          button.disabled = disabled;
+          if (scene) button.setAttribute("aria-pressed", [scene, robot].includes(button.dataset.key));
         }
-        selector.disabled = reset.disabled = busy || running;
-        run.disabled = !connected || sending || pending || (!running && (busy || state === "success"));
-        run.classList.toggle("stop", running);
-        byId("symbol").setAttribute("d", running ? "M5 5H19V19H5Z" : "M6 4l13 8-13 8z");
-        run.querySelector("span").textContent = running ? "停止任务" : "执行任务";
-        const detail = running
-          ? "第 " + Math.max(1, attempt) + " 次尝试 · " + (actions[phase.split(":")[0]] || "检查结果")
-          : labels[state];
-        const text = !connected
-          ? "正在重新连接"
-          : loading
-            ? "正在加载模型"
-            : pending
-              ? "处理中"
-              : detail;
-        if (statusText.textContent !== text) statusText.textContent = text;
-        statusText.dataset.state = connected && !loading ? state : "loading";
+        selector.disabled = reset.disabled = disabled;
+        statusText.dataset.state = result?.success ? "success" : state;
+        statusText.textContent = result?.success ? "任务已完成" : labels[state];
+        if (frame_id === frame) return;
+        frame = frame_id;
+        for (const key of ["overhead", "wrist"]) {
+          if (images) byId(key).src = "data:image/png;base64," + images[key];
+          else byId(key).removeAttribute("src");
+        }
+        byId("frame").textContent = frame || "—";
+        byId("position").textContent = ee_pos
+          ? ee_pos.map((x, i) => "XYZ"[i] + " " + x.toFixed(3)).join("　")
+          : "—";
+        byId("grip").textContent = gripper_state ? Math.round(gripper_state[0] * 100) + "%" : "—";
       }
       async function update(command) {
-        if (sending) return;
         const ticket = ++version;
-        if (command) {
-          sending = true;
-          render();
-        }
+        clearTimeout(timer);
+        if (command) display({ state: "loading" });
+        let data;
         try {
-          const response = await fetch(url, {
+          const response = await fetch(api + "/panel", {
             method: command ? "POST" : "GET",
             body: command,
-            signal: AbortSignal.timeout(4500),
+            signal: AbortSignal.timeout(3000),
           });
-          if (!response.ok && response.status !== 409) throw new Error(response.status);
-          const data = await response.json();
-          if (ticket !== version) return;
-
-          current = data;
-          connected = true;
+          data = await response.json();
+          if (data.frame_id && data.frame_id !== frame) {
+            const obs = await fetch(api + "/obs", { signal: AbortSignal.timeout(3000) });
+            data = await obs.json();
+          }
         } catch {
-          if (ticket === version) connected = false;
-        } finally {
-          if (command) sending = false;
-          render();
+          data = { state: "offline" };
         }
+        if (ticket !== version) return;
+        display(data);
+        timer = setTimeout(() => update(), data.state === "busy" ? 80 : 350);
       }
       for (const button of choices)
         button.onclick = () => {
           if (button.getAttribute("aria-pressed") !== "true") update(button.dataset.key);
         };
       selector.onchange = () => update(selector.value);
-      run.onclick = () => update(current.state === "running" ? "stop" : "run");
       reset.onclick = () => update("reset");
-      window.addEventListener("message", (e) => {
-        if (
-          e.source === studio.contentWindow &&
-          e.origin === location.origin &&
-          e.data.type === "studio-loading"
-        ) {
-          loading = e.data.loading;
-          render();
-        }
-      });
-      studio.src = "studio.html";
-      (async function poll() {
-        await update();
-        setTimeout(poll, 400);
-      })();
+      update();
     </script>
   </body>
 </html>

@@ -154,10 +154,13 @@ def create_sim_env(
     task: str = "cube_in_bowl",
     robot: str = "so101",
     impl: Literal["cpp", "warp"] = "cpp",
+    overhead: bool = False,
     episode_length_secs: float = 1800.0,
 ) -> torch_environment.Environment:
   """Creates the simulated environment for a registered task and robot."""
-  cfg = agentic_task.env_config(task=task, robot=robot, impl=impl)
+  cfg = agentic_task.env_config(
+      task=task, robot=robot, impl=impl, overhead=overhead
+  )
   cfg.episode_length_secs = episode_length_secs
   return build.build_env(cfg)
 

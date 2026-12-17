@@ -690,6 +690,7 @@ def env_config(
     task: str = "cube_in_bowl",
     robot: str = "so101",
     impl: Literal["cpp", "warp"] = "cpp",
+    overhead: bool = False,
 ) -> config.Environment:
   """Returns the environment configuration for a task on an embodiment.
 
@@ -697,6 +698,7 @@ def env_config(
     task: Registered task name (see `TASKS`).
     robot: Registered embodiment name (see `embodiment.EMBODIMENTS`).
     impl: Simulator backend, "cpp" (CPU) or "warp" (CUDA).
+    overhead: Include a fixed top-down RGB camera alongside the wrist.
   """
   spec = TASKS[task]
   emb = embodiment_lib.get(robot)
@@ -735,24 +737,35 @@ def env_config(
   )
   cam = emb.wrist_cam_fullname
   cam_res = emb.camera_size
-  if impl == "cpp":
-    scene_option = mujoco.MjvOption()
-    scene_option.flags[mujoco.mjtRndFlag.mjRND_SHADOW] = 1
-    devices["wrist_cam"] = config.Component(
-        MujocoCameraDevice,
-        camera_name=cam,
-        width=cam_res[0],
-        height=cam_res[1],
-        render_rate_hz=1.0 / sim_cfg.control_timestep,
-        scene_option=scene_option,
-        image_output_name_prefix=cam,
-        rgb_output_name_suffix="_rgb",
+  scene = _base_scene(emb)
+  cameras = {"wrist_cam": cam}
+  if overhead:
+    scene.worldbody.add_camera(
+        name="overhead",
+        pos=[spawn_x, 0, 0.75 if robot == "yam" else 0.56],
+        quat=[0.70710678, 0, 0, -0.70710678],
+        fovy=48,
     )
+    cameras["overhead_cam"] = "overhead"
+  if impl == "cpp":
+    for name, camera in cameras.items():
+      scene_option = mujoco.MjvOption()
+      scene_option.flags[mujoco.mjtRndFlag.mjRND_SHADOW] = 1
+      devices[name] = config.Component(
+          MujocoCameraDevice,
+          camera_name=camera,
+          width=cam_res[0],
+          height=cam_res[1],
+          render_rate_hz=1.0 / sim_cfg.control_timestep,
+          scene_option=scene_option,
+          image_output_name_prefix=camera,
+          rgb_output_name_suffix="_rgb",
+      )
   else:
     devices["wrist_cam"] = config.Component(
         CameraDevice,
-        cam_name=[cam],
-        cam_resolution=[cam_res],
+        cam_name=list(cameras.values()),
+        cam_resolution=[cam_res] * len(cameras),
         render_rate_hz=1.0 / sim_cfg.control_timestep,
         render_rgb=True,
         render_depth=False,
@@ -780,6 +793,12 @@ def env_config(
           (cam_res[1], cam_res[0], 3),
       ),
   }
+
+  if overhead:
+    observation_adapter["overhead_rgb"] = _single_term(
+        lambda f: f["overhead_rgb"].to(torch.float32),
+        (cam_res[1], cam_res[0], 3),
+    )
 
   dr_terms: dict[str, config.Term] = {}
   light_rand: dict[str, tuple[float, float, noise.OperationType]] = {
@@ -837,7 +856,7 @@ def env_config(
   )
 
   return config.Environment(
-      base_scene=_base_scene(emb),
+      base_scene=scene,
       device_layer=config.DeviceLayer(devices=devices),
       task_layer=task_layer,
       observation_adapter=observation_adapter,

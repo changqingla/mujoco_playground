@@ -27,6 +27,8 @@ For the SO-101, use `--extra so101 --robot=so101`.
 > **Use this code at your own risk.** The harness runs VLM-generated Python
 > (`exec`) and lets the VLM drive the robot directly.
 
+For the simulation panel with paired overhead and wrist images, see the [model API guide in Chinese](MODEL_API.zh-CN.md).
+
 ## About
 
 This robot-agnostic sim/real harness was **written entirely by an agent** and

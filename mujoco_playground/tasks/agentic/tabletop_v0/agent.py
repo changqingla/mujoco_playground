@@ -2035,12 +2035,6 @@ class AgentPolicy:
       self._reported = True
       self._backend.on_plan_done(obs, "episode_end", success)
 
-  def stop(self, obs: Mapping[str, Any]) -> None:
-    """Cancel the remaining simulation movements at the measured pose."""
-    self._executor.sync(obs)
-    self._reported = True
-    self._backend.on_plan_done(obs, "stopped", False)
-
 
 class VideoRecorder:
   """Records side-by-side 3rd-person overview + annotated wrist-cam video."""

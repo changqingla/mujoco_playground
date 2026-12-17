@@ -229,6 +229,7 @@ def main(argv):
   def make_sim(robot: str, scene: str):
     return agentic_env.create_sim_env(
         task=scene,
+        overhead=bool(_PANEL_PORT.value),
         robot=robot,
         episode_length_secs=_EPISODE_LENGTH_SECS.value,
     )
@@ -318,12 +319,6 @@ def main(argv):
       while not ts.last() and (viewer is None or viewer.running):
         if is_bridge:
           assert isinstance(backend, agent.BridgeBackend)
-          if controls and controls.request == "stop":
-            # A pending stop may arrive while the last result is being saved.
-            if controls.oracle:
-              policy.stop(ts.observation)
-            controls.request = ""
-            continue
           if backend.consume_reset_request():
             break
           scene = ""
@@ -333,10 +328,7 @@ def main(argv):
               controls.state = "loading"
               controls.request = ""
               break
-            if command == "run":
-              controls.start(env)
-              controls.request = ""
-            elif command in embodiment.EMBODIMENTS:
+            if command in embodiment.EMBODIMENTS:
               viewer.menu.requested = command
               controls.request = ""
             elif command in agentic_task.TASKS:
@@ -385,6 +377,9 @@ def main(argv):
               continue
         t0 = time.perf_counter()
         action = policy.step(ts.observation, success)
+        if controls and policy.idle:
+          # Keep the sim at the exact observation published for inference.
+          continue
         ts = env.step({"action": action})
         steps += 1
         success = (
