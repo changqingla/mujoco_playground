@@ -240,6 +240,21 @@
       dialog button {
         color: var(--blue);
       }
+      #modelLink {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 42px;
+        padding: 0 14px;
+        background: #e7efff;
+        border: 1px solid #bfd2f4;
+        border-radius: 8px;
+        font-weight: 600;
+      }
+      .actions {
+        flex-wrap: wrap;
+        flex-shrink: 1;
+      }
       #status {
         display: flex;
         align-items: center;
@@ -494,6 +509,7 @@
           <p id="goal"></p>
         </div>
         <div class="actions">
+          <a id="modelLink" href="http://localhost:8082/">π0.5 模型控制 ↗</a>
           <label class="resolution"
             >双相机分辨率<select id="resolution" disabled>
               <option value="1280x960">1280 × 960</option>

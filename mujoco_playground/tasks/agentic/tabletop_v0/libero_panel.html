@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>π0.5 模型控制 · LIBERO</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          15px/1.5 system-ui,
+          "Noto Sans CJK SC",
+          sans-serif;
+        color: #182b42;
+      }
+      header,
+      main {
+        padding: 16px clamp(20px, 3vw, 48px);
+      }
+      header,
+      .group,
+      .controls,
+      figcaption,
+      .metrics {
+        display: flex;
+        align-items: center;
+        gap: 12px 20px;
+        flex-wrap: wrap;
+      }
+      header,
+      figcaption,
+      .controls {
+        justify-content: space-between;
+      }
+      header {
+        background: #f6f9fc;
+        border-bottom: 1px solid #dce4ed;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0;
+      }
+      a {
+        color: #195ad5;
+        text-decoration: none;
+      }
+      #health[data-online="true"],
+      #phase[data-phase="success"] {
+        color: #087458;
+      }
+      #health[data-online="false"],
+      #phase[data-phase="offline"],
+      #phase[data-phase="error"] {
+        color: #aa3031;
+      }
+      button,
+      select {
+        height: 42px;
+        padding: 0 14px;
+        color: inherit;
+        background: white;
+        border: 1px solid #c5d2e1;
+        font: inherit;
+        border-radius: 8px;
+        cursor: pointer;
+        max-width: 100%;
+      }
+      button:disabled,
+      select:disabled {
+        opacity: 0.55;
+      }
+      #scene {
+        min-width: 0;
+        font-weight: 600;
+      }
+      label {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      #switch {
+        font-weight: 600;
+        cursor: pointer;
+      }
+      input {
+        margin: 0;
+        appearance: none;
+        cursor: pointer;
+        background: #78899f;
+        width: 46px;
+        height: 26px;
+        padding: 3px;
+        border-radius: 16px;
+      }
+      input:checked {
+        background: #195ad5;
+      }
+      input:before {
+        display: block;
+        content: "";
+        height: 20px;
+        width: 20px;
+        border-radius: 50%;
+        background: white;
+      }
+      input:checked:before {
+        transform: translateX(20px);
+      }
+      input:disabled {
+        opacity: 0.45;
+      }
+      #phase {
+        font-weight: 600;
+        color: #195ad5;
+      }
+      .cameras {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px;
+        margin: 18px 0;
+      }
+      figure {
+        margin: 0;
+        min-width: 0;
+      }
+      figcaption {
+        font-size: 17px;
+        font-weight: 600;
+        margin-bottom: 8px;
+      }
+      small,
+      summary,
+      p {
+        font-size: 14px;
+        font-weight: 400;
+        color: #52657e;
+      }
+      img {
+        display: block;
+        background: #edf1f6;
+        width: 100%;
+        aspect-ratio: 1;
+        object-fit: contain;
+        border-radius: 10px;
+        max-height: max(380px, calc(100dvh - 284px));
+        cursor: zoom-in;
+      }
+      img:not([src]) {
+        color: transparent;
+      }
+      .metrics {
+        border-top: 1px solid #dce4ed;
+        padding-top: 14px;
+        font-variant-numeric: tabular-nums;
+      }
+      .metrics b {
+        margin-left: 8px;
+      }
+      summary {
+        cursor: pointer;
+        margin-top: 14px;
+        color: #195ad5;
+      }
+      dialog {
+        border: 0;
+        padding: 0;
+        border-radius: 10px;
+      }
+      dialog::backdrop {
+        background: #081421cc;
+      }
+      dialog img {
+        max-height: 94dvh;
+        max-width: 94vw;
+        width: auto;
+        cursor: zoom-out;
+      }
+      @media (max-width: 690px) {
+        header,
+        main {
+          padding: 14px 16px;
+        }
+        .cameras {
+          grid-template-columns: 1fr;
+        }
+        img {
+          max-height: none;
+        }
+        .controls,
+        .group {
+          gap: 12px;
+        }
+        .controls > label {
+          width: 100%;
+        }
+        select {
+          flex: 1;
+        }
+        .group {
+          flex-wrap: wrap;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="group">
+        <a href="http://localhost:8080/">← 桌面仿真</a>
+        <h1>π0.5 模型控制</h1>
+      </div>
+      <div class="group">
+        <span>LIBERO Goal · Franka Panda</span><span id="health" role="status">正在连接模型</span>
+      </div>
+    </header>
+    <main>
+      <div class="controls">
+        <label>任务场景<select id="scene" disabled></select></label>
+        <div class="group">
+          <span role="status" id="phase">加载中</span>
+          <label id="switch"
+            ><input type="checkbox" role="switch" id="enabled" disabled />模型控制</label
+          >
+          <button id="reset" disabled>重置场景</button>
+        </div>
+      </div>
+      <div class="cameras">
+        <figure>
+          <figcaption>外部相机<small>工作台全景</small></figcaption>
+          <img alt="外部相机画面" id="overhead" />
+        </figure>
+        <figure>
+          <figcaption>腕部相机<small>夹爪视角</small></figcaption>
+          <img alt="腕部相机画面" id="wrist" />
+        </figure>
+      </div>
+      <div class="metrics">
+        <span>仿真步数<b id="steps">—</b></span
+        ><span>推理次数<b id="calls">—</b></span
+        ><span>最近推理耗时<b id="latency">—</b></span
+        ><span>末端坐标（米）<b id="pos">—</b></span>
+      </div>
+      <details>
+        <summary>模型如何控制机械臂</summary>
+        <p>
+          开启模型控制后，π0.5
+          根据当前场景的任务指令、双相机画面、末端位置与姿态、夹爪状态连续推理。每次最多执行前 20
+          步，再根据新画面调整动作。LIBERO 检测到任务完成或达到 300 步时会停止。
+        </p>
+        <p>
+          关闭开关可暂停。恢复时模型会重新观察。离开页面后仿真仍会继续，切换场景或重置则会关闭开关。页面显示
+          960 × 960 的画面，模型接收同视角的 256 × 256 图像。
+        </p>
+      </details>
+    </main>
+    <dialog id="zoom"><img id="large" alt="放大画面" /></dialog>
+    <script>
+      const el = (id) => document.getElementById(id),
+        toggle = el("enabled"),
+        scene = el("scene"),
+        reset = el("reset"),
+        zoom = el("zoom");
+      const labels = {
+        paused: "已暂停",
+        thinking: "正在推理",
+        moving: "机械臂运动中",
+        success: "任务已完成",
+        limit: "已到步数上限",
+        offline: "推理失败，已暂停",
+        error: "仿真异常，请重置",
+        loading: "加载场景中",
+      };
+      let frame = "",
+        phase = "",
+        online = false,
+        timer,
+        version = 0,
+        selected;
+      function controls() {
+        const running = ["thinking", "moving"].includes(phase);
+        toggle.checked = running;
+        toggle.disabled = !running && (!online || !frame || !["paused", "offline"].includes(phase));
+        scene.disabled = reset.disabled = phase === "loading";
+      }
+      async function health() {
+        try {
+          online = (await (await fetch("/health", { signal: AbortSignal.timeout(3500) })).json()).online;
+        } catch {
+          online = false;
+        }
+        el("health").textContent = online ? "● 模型已连接" : "模型未连接";
+        el("health").dataset.online = online;
+        controls();
+        setTimeout(health, 4000);
+      }
+      async function update(command) {
+        clearTimeout(timer);
+        const token = ++version;
+        try {
+          if (command) {
+            phase = "loading";
+            scene.disabled = reset.disabled = toggle.disabled = true;
+            await fetch("/control", {
+              method: "POST",
+              body: command,
+              signal: AbortSignal.timeout(3000),
+            });
+          }
+          const data = await (
+            await fetch("/state?" + frame, { signal: AbortSignal.timeout(3000) })
+          ).json();
+          if (token !== version) return;
+          if (!scene.options.length)
+            for (const [key, name] of Object.entries(data.tasks)) scene.add(new Option(name, key));
+          scene.value = data.task;
+          phase = data.phase;
+          el("phase").textContent = labels[phase];
+          el("phase").dataset.phase = phase;
+          el("steps").textContent = data.steps + " / " + data.limit;
+          el("calls").textContent = data.calls;
+          el("latency").textContent = data.latency ? data.latency + " 毫秒" : "—";
+          el("pos").textContent = data.state
+            ? data.state
+                .slice(0, 3)
+                .map((v) => v.toFixed(3))
+                .join("，")
+            : "—";
+          if (frame !== data.id) {
+            frame = data.id || "";
+            for (const key of ["overhead", "wrist"]) {
+              if (frame) el(key).src = "data:image/jpeg;base64," + data.images[key];
+              else el(key).removeAttribute("src");
+            }
+            if (zoom.open && frame) el("large").src = selected.src;
+            else zoom.close();
+          }
+        } catch {
+          if (token !== version) return;
+          el("phase").textContent = "仿真连接中断，正在重试";
+          phase = "loading";
+        }
+        controls();
+        timer = setTimeout(
+          () => update(),
+          phase === "moving" ? 75 : phase === "thinking" || phase === "loading" ? 150 : 450,
+        );
+      }
+      for (const img of document.querySelectorAll("figure img")) {
+        img.onclick = () => {
+          if (frame) {
+            selected = img;
+            el("large").src = img.src;
+            zoom.showModal();
+          }
+        };
+      }
+      zoom.onclick = () => zoom.close();
+      scene.onchange = () => update(scene.value);
+      reset.onclick = () => update("reset");
+      toggle.onchange = () => update(toggle.checked ? "enable" : "pause");
+      update();
+      health();
+    </script>
+  </body>
+</html>

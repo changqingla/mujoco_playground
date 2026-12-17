@@ -86,3 +86,22 @@ def step(predict):
     response.raise_for_status()
     return "busy", None
 ```
+
+## 使用 π0.5 控制 LIBERO
+
+从桌面仿真右上角进入「π0.5 模型控制」，也可直接打开 [LIBERO 页面](http://localhost:8082/)。选择「打开中层抽屉」，确认模型已连接后开启「模型控制」。关闭开关会暂停，重新开启后会根据当前位置重新推理。关闭网页后，本地仿真服务会继续执行当前任务。切换场景和重置都会停止控制并丢弃剩余动作。
+
+该页面使用 LIBERO Goal 的 Franka Panda 和 10 个任务。模型输入包括场景对应的英文指令、外部和腕部两张 256 × 256 图像，以及末端位置、轴角和双指位置组成的 8 维状态。网页单独渲染同视角的 960 × 960 画面。控制器每次从 50 个动作中最多执行前 20 步，然后重新读取观测。LIBERO 判定任务完成、达到 300 步或推理出错时都会停止。SO-101 和 YAM 继续使用 8080 页面和上文的动作接口。
+
+### 本机部署
+
+LIBERO 独立运行在 Python 3.12 环境，主要依赖为 hf-libero 0.1.6、robosuite 1.4.0、MuJoCo 3.3.7 和 NumPy 1.26。模型服务通过本机 18000 端口访问。GET /health 检查模型状态，POST /infer 接收 prompt、state 和 images，返回 actions 及 inference_ms。images.overhead 对应 LIBERO 的 agentview 外部视角，images.wrist 对应 robot0_eye_in_hand。图像使用 Base64 PNG 编码。
+
+已部署的本机服务可通过以下命令检查。
+
+```bash
+systemctl --user status pi05-libero mujoco-playground
+curl -fsS http://127.0.0.1:18000/health
+```
+
+如远程模型通过 SSH 转发且本地隧道已断开，重新建立从本机 127.0.0.1:18000 到推理服务器 127.0.0.1:8000 的转发，等待页面显示「模型已连接」后再开启模型控制。
